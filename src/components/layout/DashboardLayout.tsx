@@ -6,6 +6,7 @@ import { GlobalSearch } from "@/components/GlobalSearch";
 import { Icon } from "@/components/layout/DashboardIcon";
 import { IC } from "@/components/layout/dashboardIconPaths";
 import { useAuth } from "@/context/auth";
+import { GuestBanner } from "@/components/GuestBanner";
 import { requireSupabase } from "@/lib/supabase";
 import type { Profile } from "@/types";
 
@@ -885,6 +886,7 @@ export function DashboardLayout({
             margin: "0 auto",
           }}
         >
+          <GuestBanner />
           {children}
         </main>
       </div>

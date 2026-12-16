@@ -10,6 +10,10 @@ export interface AuthContextValue {
   status: AuthStatus
   signInWithEmail: (email: string, password: string) => Promise<Profile>
   signInWithGoogle: () => Promise<void>
+  /** Starts a private demo workspace that is deleted after 24 hours. */
+  signInAsGuest: () => Promise<Profile>
+  /** True for demo (anonymous) accounts: no sharing, uploads or public notes. */
+  isGuest: boolean
   signOut: () => Promise<void>
   refreshProfile: () => Promise<Profile | null>
   dashboardPath: string

@@ -14,7 +14,7 @@ interface ImageBlockProps {
 type ImageMode = 'upload' | 'url'
 
 export function ImageBlock({ content, metadata, onChange, onMeta }: ImageBlockProps) {
-  const { profile } = useAuth()
+  const { profile, isGuest } = useAuth()
   const [mode, setMode] = useState<ImageMode>('upload')
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -26,6 +26,10 @@ export function ImageBlock({ content, metadata, onChange, onMeta }: ImageBlockPr
   async function handleFile(file: File) {
     if (!profile) {
       setUploadError('You must be signed in to upload images.')
+      return
+    }
+    if (isGuest) {
+      setUploadError('Uploads are turned off in the demo. Paste an image link instead, or create a free account.')
       return
     }
 

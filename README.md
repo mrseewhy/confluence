@@ -15,6 +15,14 @@ A collaborative note-taking application with real-time editing, folder organizat
 - **Comments** — Threaded discussion on notes, visible to anyone with read access
 - **Dark Mode** — Built-in theme toggle with persistence
 
+## Demo workspaces
+
+"Try the demo, no sign-up" (homepage and sign-in page) uses Supabase anonymous sign-in. Each visitor gets a private workspace with three sample notes, created by the sign-up trigger (`supabase/migrations/20261216000000_guest_demo.sql`). There is no shared demo password.
+
+Guests are real authenticated users, so every existing row-level rule applies. Restrictive policies then take away what a stranger could abuse: guests cannot make folders or notes public, share anything (which would send invite emails), comment on notes they do not own, or upload files. The invite Edge Function also refuses anonymous callers. `public.purge_stale_guests()` deletes guests older than 24 hours, with everything they own, hourly through `pg_cron`.
+
+To enable it on a Supabase project: turn on **Anonymous sign-ins** (Authentication → Sign In / Providers), apply the migration, and redeploy `send-collaborator-invite`. Consider turning on CAPTCHA protection too, since anonymous sign-ins have no email to rate-limit by. `scripts/test-guest-demo.sql` checks all of the above against a local database.
+
 ## Tech Stack
 
 | Layer | Technology |

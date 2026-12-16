@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { Button, Input, Badge } from '@/components/ui'
 import { requireSupabase } from '@/lib/supabase'
+import { useAuth } from '@/context/auth'
 
 interface Collaborator {
   id: string
@@ -37,6 +38,7 @@ export function ShareModal({
   ownerUsername,
   ownerId,
 }: ShareModalProps) {
+  const { isGuest } = useAuth()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<'viewer' | 'editor'>('viewer')
   const [collaborators, setCollaborators] = useState<Collaborator[]>([])
@@ -275,44 +277,50 @@ export function ShareModal({
         {/* Body */}
         <div style={{ padding: 'var(--space-6) var(--space-8)' }}>
           {/* Invite Form */}
-          <form onSubmit={handleInvite} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', marginBottom: 'var(--space-6)' }}>
-            <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'flex-end' }}>
-              <div style={{ flex: 1 }}>
-                <Input
-                  label="Invite people"
-                  placeholder="collaborator@example.com"
-                  value={email}
-                  onChange={e => { setEmail(e.target.value); setError('') }}
-                  error={error}
-                />
+          {isGuest ? (
+            <p role="note" style={{ margin: '0 0 var(--space-6)', fontSize: 'var(--font-size-sm)', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+              Inviting people is turned off in the demo, so it cannot be used to send emails. Create a free account to share notes and folders.
+            </p>
+          ) : (
+            <form onSubmit={handleInvite} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', marginBottom: 'var(--space-6)' }}>
+              <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'flex-end' }}>
+                <div style={{ flex: 1 }}>
+                  <Input
+                    label="Invite people"
+                    placeholder="collaborator@example.com"
+                    value={email}
+                    onChange={e => { setEmail(e.target.value); setError('') }}
+                    error={error}
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                  <label style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>Role</label>
+                  <select
+                    value={role}
+                    onChange={e => setRole(e.target.value as 'viewer' | 'editor')}
+                    style={{
+                      height: '42px',
+                      fontFamily: 'var(--font-sans)',
+                      fontSize: 'var(--font-size-sm)',
+                      color: 'var(--color-text-primary)',
+                      background: 'var(--color-bg-elevated)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 'var(--radius-md)',
+                      padding: '0 var(--space-3)',
+                      outline: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <option value="viewer">Viewer</option>
+                    <option value="editor">Editor</option>
+                  </select>
+                </div>
+                <Button type="submit" variant="primary" style={{ height: '42px' }} disabled={inviting}>
+                  {inviting ? 'Inviting...' : 'Invite'}
+                </Button>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-                <label style={{ fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)' }}>Role</label>
-                <select
-                  value={role}
-                  onChange={e => setRole(e.target.value as 'viewer' | 'editor')}
-                  style={{
-                    height: '42px',
-                    fontFamily: 'var(--font-sans)',
-                    fontSize: 'var(--font-size-sm)',
-                    color: 'var(--color-text-primary)',
-                    background: 'var(--color-bg-elevated)',
-                    border: '1px solid var(--color-border)',
-                    borderRadius: 'var(--radius-md)',
-                    padding: '0 var(--space-3)',
-                    outline: 'none',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value="viewer">Viewer</option>
-                  <option value="editor">Editor</option>
-                </select>
-              </div>
-              <Button type="submit" variant="primary" style={{ height: '42px' }} disabled={inviting}>
-                {inviting ? 'Inviting...' : 'Invite'}
-              </Button>
-            </div>
-          </form>
+            </form>
+          )}
 
           {/* Collaborator List */}
           <div style={{ marginBottom: 'var(--space-6)' }}>

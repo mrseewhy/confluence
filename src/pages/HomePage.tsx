@@ -7,6 +7,7 @@ import { requireSupabase } from "@/lib/supabase";
 import { timeAgo, buildFolderPath, OWNER_QUERY, mapOwner } from "@/lib/helpers";
 import { Avatar } from "@/components/Avatar";
 import { SeoHead } from "@/components/SeoHead";
+import { TryDemoButton } from "@/components/TryDemoButton";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -278,11 +279,7 @@ export function HomePage() {
                 Get started free
               </Button>
             </Link>
-            <Link to="/notes">
-              <Button variant="secondary" size="lg" style={{ fontSize: "1rem", padding: "0.8em 2em" }}>
-                Browse public notes
-              </Button>
-            </Link>
+            <TryDemoButton style={{ fontSize: "1rem", padding: "0.8em 2em" }} />
           </div>
         </div>
       </section>

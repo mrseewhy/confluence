@@ -158,6 +158,15 @@ serve(async (req) => {
       );
     }
 
+    // Demo (anonymous) accounts cannot share, so they must not be able to
+    // make this function email arbitrary addresses either.
+    if (user.is_anonymous) {
+      return new Response(
+        JSON.stringify({ error: "Demo accounts cannot send invitations" }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
     const payload: InvitePayload = await req.json();
 
     const {

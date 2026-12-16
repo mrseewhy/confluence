@@ -133,6 +133,22 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (error) throw error
   }, [])
 
+  /** One-click demo: a private, temporary guest workspace (Supabase anonymous sign-in). */
+  const signInAsGuest = useCallback(async () => {
+    const client = requireSupabase()
+    const { data, error } = await client.auth.signInAnonymously()
+
+    if (error) throw error
+    if (!data.user) throw new Error('Unable to start the demo.')
+
+    const nextProfile = await fetchProfile(data.user)
+    setUser(data.user)
+    setProfile(nextProfile)
+    setStatus('authenticated')
+
+    return nextProfile
+  }, [])
+
   const signOut = useCallback(async () => {
     const client = requireSupabase()
     const { error } = await client.auth.signOut()
@@ -158,10 +174,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     status,
     signInWithEmail,
     signInWithGoogle,
+    signInAsGuest,
     signOut,
     refreshProfile,
+    isGuest: user?.is_anonymous === true,
     dashboardPath: getDashboardPath(profile?.user_type),
-  }), [profile, refreshProfile, signInWithEmail, signInWithGoogle, signOut, status, user])
+  }), [profile, refreshProfile, signInAsGuest, signInWithEmail, signInWithGoogle, signOut, status, user])
 
   return (
     <AuthContext value={value}>

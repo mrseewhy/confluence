@@ -5,6 +5,7 @@ import { Button, Input, Divider } from '@/components/ui'
 import { PasswordInput } from '@/components/PasswordInput'
 import { getDashboardPath, useAuth } from '@/context/auth'
 import { SeoHead } from '@/components/SeoHead'
+import { TryDemoButton } from '@/components/TryDemoButton'
 
 export function SignInPage() {
   const navigate = useNavigate()
@@ -100,6 +101,7 @@ export function SignInPage() {
             >
               Continue with Google
             </Button>
+            <TryDemoButton size="md" fullWidth style={{ marginBottom: 'var(--space-5)' }} />
 
             <Divider style={{ margin: 'var(--space-5) 0' }}>
               <span style={{ background: 'var(--color-bg-elevated)', padding: '0 var(--space-3)', fontSize: 'var(--font-size-xs)', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
