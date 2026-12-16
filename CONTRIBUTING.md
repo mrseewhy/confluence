@@ -13,7 +13,10 @@ supabase db reset              # apply migrations + seed data
 npm run dev
 ```
 
-Seeded logins (after `seed-test-users.sh`):
+Seeded logins for your **local** database (after `seed-test-users.sh`):
+
+> **Local only.** These passwords are public, so they must never exist on production. On the live site the `@confluence.test` accounts are normal users with random passwords nobody knows; `scripts/lock-prod-demo-accounts.sh` enforces that.
+
 
 | Email | Password | Role |
 | --- | --- | --- |

@@ -126,7 +126,10 @@ The setup script:
 
 ### Available Test Accounts
 
-These accounts are seeded by `supabase/seed-full.sql`:
+These accounts are seeded by `supabase/seed-full.sql` into your **local** database:
+
+> **Local only.** These passwords are public, so they must never exist on production. On the live site the `@confluence.test` accounts are normal users with random passwords nobody knows; `scripts/lock-prod-demo-accounts.sh` enforces that.
+
 
 | Email | Password | Role |
 |-------|----------|------|
