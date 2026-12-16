@@ -62,13 +62,20 @@ interface DraftData {
   /** block content sans ephemeral IDs */
   blocks:      Array<{ type: BlockType; content: string; metadata: BlockMetadata }>
   savedAt:     number
+  /** The server version the unsaved edits started from (existing notes). */
+  baseUpdatedAt?: string | null
+  /** That version's blocks, so the draft can be merged into newer text. */
+  baseBlocks?:  Array<{ type: string; content: string }>
 }
 
 function draftKey(noteId: string | null): string {
   return DRAFT_PREFIX + (noteId ?? 'new')
 }
 
-function saveDraft(state: EditorState): void {
+function saveDraft(
+  state: EditorState,
+  base?: { updatedAt: string | null; blocks: Array<{ type: string; content: string }> },
+): void {
   try {
     const data: DraftData = {
       title:       state.title,
@@ -82,6 +89,8 @@ function saveDraft(state: EditorState): void {
         metadata: b.metadata,
       })),
       savedAt: Date.now(),
+      baseUpdatedAt: base?.updatedAt ?? null,
+      baseBlocks:    base?.blocks,
     }
     localStorage.setItem(draftKey(state.noteId), JSON.stringify(data))
   } catch {
@@ -182,9 +191,18 @@ export function useNoteEditor() {
   // sprawling object references to avoid re-creating timers on
   // every keystroke.
   const [contentVersion, setContentVersion] = useState(0)
+  // Mirrors contentVersion synchronously, so saves can tell whether there
+  // are edits the server does not have yet.
+  const versionRef = useRef(0)
+  // The contentVersion the server copy matches (after a load or a save).
+  // -1 = never in sync (a new note), so it always counts as unsaved.
+  const cleanVersionRef = useRef(-1)
   const bumpVersion = useCallback(() => {
-    setContentVersion(v => v + 1)
+    versionRef.current += 1
+    setContentVersion(versionRef.current)
   }, [])
+  // Reads refs only, so it is stable and safe to call from any effect.
+  const isDirty = useCallback(() => versionRef.current !== cleanVersionRef.current, [])
 
   // ── Metadata setters ────────────────────────────────────────
 
@@ -311,26 +329,57 @@ export function useNoteEditor() {
       // detected the server copy has already moved on.
       baseBlocksRef.current = blocks.map(b => ({ type: b.type, content: b.content }))
 
-      // Prefer localStorage draft over DB data
+      // A localStorage draft holds edits this browser never saved. It used
+      // to win outright, which let an old draft overwrite newer text saved
+      // from another tab or device. Now:
+      //   - server unchanged since the draft began → restore the draft;
+      //   - server moved on → three-way merge the draft into it, and fall
+      //     back to the saved version (with a warning) if they clash;
+      //   - older drafts with no base recorded → restore only if newer
+      //     than the saved version.
       const draft = loadDraft(note.id)
       if (draft) {
-        setState({
-          noteId:      note.id,
-          title:       draft.title,
-          description: draft.description,
-          slug:        draft.slug,
-          folder_id:   draft.folder_id,
-          visibility:  draft.visibility,
-          blocks:      draft.blocks.map((b, i) => ({
-            id:          `existing-draft-${i}`,
-            type:        b.type,
-            content:     b.content,
-            metadata:    b.metadata,
-            order_index: i,
-          })),
-        })
-        bumpVersion()
-        return
+        const serverMs = note.updated_at ? Date.parse(note.updated_at) : NaN
+        let draftBlocks: Array<{ type: string; content: string; metadata?: unknown }> | null = null
+
+        if (draft.baseBlocks) {
+          if (!note.updated_at || draft.baseUpdatedAt === note.updated_at) {
+            draftBlocks = draft.blocks
+          } else {
+            const indexed = <T extends MergeBlock>(arr: T[]) => arr.map((blk, i) => ({ ...blk, id: `p${i}` }))
+            const result = threeWayMerge(
+              indexed(draft.baseBlocks),
+              indexed(draft.blocks as MergeBlock[]),
+              indexed(blocks.map(b => ({ type: b.type, content: b.content, metadata: b.metadata ?? {} }))),
+            )
+            if (result.clean) draftBlocks = result.merged
+            else setSaveError('Unsaved edits from an earlier visit clashed with a newer saved version, so the saved version is shown.')
+          }
+        } else if (Number.isNaN(serverMs) || draft.savedAt > serverMs) {
+          draftBlocks = draft.blocks
+        }
+
+        if (draftBlocks) {
+          setState({
+            noteId:      note.id,
+            title:       draft.title,
+            description: draft.description,
+            slug:        draft.slug,
+            folder_id:   draft.folder_id,
+            visibility:  draft.visibility,
+            blocks:      draftBlocks.map((b, i) => ({
+              id:          `existing-draft-${i}`,
+              type:        safeBlockType(b.type),
+              content:     b.content,
+              metadata:    safeBlockMetadata((b.metadata ?? null) as Record<string, unknown> | null),
+              order_index: i,
+            })),
+          })
+          // Restored edits are unsaved: leave the editor dirty so they save.
+          bumpVersion()
+          return
+        }
+        clearDraft(note.id)
       }
 
       setState({
@@ -349,9 +398,10 @@ export function useNoteEditor() {
         })),
       })
 
-      // Bump version so auto-save / beforeunload effects fire
-      // even before the user makes their first edit.
+      // Fresh from the server: nothing to save. (This used to count as an
+      // edit, so every open autosaved unchanged text and left a draft.)
       bumpVersion()
+      cleanVersionRef.current = versionRef.current
     },
     [bumpVersion],
   )
@@ -440,10 +490,19 @@ export function useNoteEditor() {
       return
     }
 
+    const slug = s.slug || buildSlug(s.title)
+
+    // Nothing changed since the last load or save: don't write (and don't
+    // move updated_at, which made other open tabs conflict for no reason).
+    const versionAtStart = versionRef.current
+    if (s.noteId && !isDirty()) {
+      clearDraft(s.noteId)
+      setSaveStatus('saved')
+      return slug
+    }
+
     setSaveStatus('saving')
     setSaveError(null)
-
-    const slug = s.slug || buildSlug(s.title)
 
     try {
       const supabase = requireSupabase()
@@ -500,6 +559,8 @@ export function useNoteEditor() {
         // Leaving the load-time base here made a later merge re-apply our own
         // earlier edits ("The very very quick brown fox").
         baseBlocksRef.current = s.blocks.map(b => ({ type: b.type, content: b.content }))
+        // Edits typed while this save was in flight are still unsaved.
+        cleanVersionRef.current = versionAtStart
 
         clearDraft(s.noteId)
         dequeueSave(s.noteId, slug)
@@ -546,6 +607,8 @@ export function useNoteEditor() {
           if (blocksError) throw blocksError
         }
 
+        baseBlocksRef.current = s.blocks.map(b => ({ type: b.type, content: b.content }))
+        cleanVersionRef.current = versionAtStart
         clearDraft(null)
         dequeueSave(null, slug)
         setSaveStatus('saved')
@@ -671,6 +734,7 @@ export function useNoteEditor() {
             // The forced write moved updated_at on; adopt it so the next
             // save is not rejected as a conflict with this one.
             if (s.noteId) await refreshStamp(s.noteId)
+            cleanVersionRef.current = versionAtStart
             clearDraft(s.noteId)
             dequeueSave(s.noteId, slug)
             setSaveStatus('saved')
@@ -720,7 +784,7 @@ export function useNoteEditor() {
 
       throw err
     }
-  }, [saveVersion, refreshStamp])  // both are stable useCallbacks
+  }, [saveVersion, refreshStamp, isDirty])  // all stable useCallbacks
 
   // Expose the latest save to the offline-flush effect without adding it as a
   // dependency (its identity changes on every state update).
@@ -816,6 +880,20 @@ export function useNoteEditor() {
   //
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // Drafts exist only while there are unsaved edits, and record which server
+  // version those edits started from so they can be merged on the next load.
+  const writeDraftIfDirty = useCallback(() => {
+    const st = stateRef.current
+    if (!isDirty()) {
+      if (st.noteId) clearDraft(st.noteId)
+      return
+    }
+    saveDraft(st, st.noteId
+      ? { updatedAt: lastUpdatedAtRef.current, blocks: baseBlocksRef.current.map(b => ({ type: b.type, content: b.content })) }
+      : undefined)
+  }, [isDirty])
+
+
   useEffect(() => {
     // Don't save an empty initial state — that would overwrite an existing draft!
     if (contentVersion === 0) return
@@ -823,7 +901,7 @@ export function useNoteEditor() {
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
 
     draftTimerRef.current = setTimeout(() => {
-      saveDraft(stateRef.current)
+      writeDraftIfDirty()
     }, DRAFT_SAVE_DELAY)
 
     return () => {
@@ -833,11 +911,12 @@ export function useNoteEditor() {
       if (draftTimerRef.current) {
         clearTimeout(draftTimerRef.current)
       }
-      // Write the very latest state to disk right now
-      saveDraft(stateRef.current)
+      // Write the very latest state to disk right now (only if unsaved:
+      // a draft of already-saved text could later overwrite newer edits)
+      writeDraftIfDirty()
     }
     // Re-run on every content change so the timer resets
-  }, [contentVersion])
+  }, [contentVersion, writeDraftIfDirty])
 
   // ── beforeunload save + warning ─────────────────────────────
   // Two concerns here:
@@ -848,14 +927,15 @@ export function useNoteEditor() {
     if (contentVersion === 0) return
 
     const handler = (e: BeforeUnloadEvent) => {
-      // Save immediately before the page unloads
-      saveDraft(stateRef.current)
+      // Nothing unsaved: let the page go without a warning or a draft.
+      if (!isDirty()) return
+      writeDraftIfDirty()
       e.preventDefault()
       e.returnValue = ''
     }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [contentVersion])
+  }, [contentVersion, isDirty, writeDraftIfDirty])
 
   // Cleanup timers on unmount
   useEffect(() => {

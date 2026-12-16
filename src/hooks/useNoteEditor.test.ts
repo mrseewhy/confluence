@@ -122,6 +122,8 @@ describe('useNoteEditor', () => {
         updateMock as unknown as ReturnType<typeof requireSupabase>,
       )
 
+      // An edit since the first save (a save with no changes writes nothing).
+      act(() => { result.current.setTitle('Test Note, edited') })
       await act(async () => {
         await result.current.save(getUserId(1))
       })
@@ -163,7 +165,8 @@ describe('useNoteEditor', () => {
         await result.current.save(getUserId(1));
       });
 
-      // Second save hits a version conflict from the server.
+      // Second save, after an edit, hits a version conflict from the server.
+      act(() => { result.current.setTitle('Mine, edited') });
       await act(async () => {
         await result.current.save(getUserId(1));
       });
@@ -222,6 +225,7 @@ describe('useNoteEditor', () => {
       await act(async () => {
         await result.current.save(getUserId(1)); // creates the note
       });
+      act(() => { result.current.setTitle('Mine, edited') });
       await act(async () => {
         await result.current.save(getUserId(1)); // conflicts
       });
@@ -558,6 +562,67 @@ describe('useNoteEditor', () => {
 
       // contentVersion should increase (bumpVersion was called)
       expect(result.current.contentVersion).toBeGreaterThan(initialVersion)
+    })
+  })
+
+  describe('drafts never overwrite newer saved text', () => {
+    const note = (updated_at: string) => ({ id: 'n1', title: 'T', description: '', slug: 't', folder_id: 'f1', visibility: 'private', updated_at })
+    const block = (content: string) => [{ id: 'b1', type: 'text', content, metadata: {} }]
+    const draftOf = (content: string, baseUpdatedAt: string, baseContent: string) =>
+      localStorage.setItem('confluence-draft-n1', JSON.stringify({
+        title: 'T', description: '', slug: 't', folder_id: 'f1', visibility: 'private',
+        blocks: [{ type: 'text', content, metadata: {} }], savedAt: Date.now(),
+        baseUpdatedAt, baseBlocks: [{ type: 'text', content: baseContent }],
+      }))
+
+    beforeEach(() => {
+      vi.mocked(requireSupabase).mockReturnValue(createSupabaseMock() as unknown as ReturnType<typeof requireSupabase>)
+    })
+
+    it('opening and leaving a note without editing leaves no draft and writes nothing', async () => {
+      const mock = createSupabaseMock()
+      vi.mocked(requireSupabase).mockReturnValue(mock as unknown as ReturnType<typeof requireSupabase>)
+      const { result, unmount } = renderHook(() => useNoteEditor())
+      act(() => { result.current.loadFromExisting(note('1'), block('Saved text.')) })
+      await act(async () => { await result.current.save(getUserId(1)) })
+      expect(mock.rpc).not.toHaveBeenCalledWith('replace_note_blocks_checked', expect.anything())
+      unmount()
+      expect(localStorage.getItem('confluence-draft-n1')).toBeNull()
+    })
+
+    it('restores a draft as-is when the saved note has not changed since', () => {
+      draftOf('Saved text, plus my edit.', '1', 'Saved text.')
+      const { result } = renderHook(() => useNoteEditor())
+      act(() => { result.current.loadFromExisting(note('1'), block('Saved text.')) })
+      expect(result.current.state.blocks[0].content).toBe('Saved text, plus my edit.')
+    })
+
+    it('merges an old draft into text saved since, instead of overwriting it', () => {
+      // Found live: a draft written before another tab saved "very" brought
+      // back the old text and the next save erased "very".
+      draftOf('The quick fox, at 11.', '1', 'The quick fox, at 10.')
+      const { result } = renderHook(() => useNoteEditor())
+      act(() => { result.current.loadFromExisting(note('2'), block('The very quick fox, at 10.')) })
+      expect(result.current.state.blocks[0].content).toBe('The very quick fox, at 11.')
+    })
+
+    it('shows the saved version and warns when an old draft clashes with it', () => {
+      draftOf('The red fox.', '1', 'The fox.')
+      const { result } = renderHook(() => useNoteEditor())
+      act(() => { result.current.loadFromExisting(note('2'), block('The grey fox.')) })
+      expect(result.current.state.blocks[0].content).toBe('The grey fox.')
+      expect(result.current.saveError).toMatch(/clashed with a newer saved version/i)
+    })
+
+    it('drops an old-format draft that is older than the saved note', () => {
+      localStorage.setItem('confluence-draft-n1', JSON.stringify({
+        title: 'T', description: '', slug: 't', folder_id: 'f1', visibility: 'private',
+        blocks: [{ type: 'text', content: 'Stale text.', metadata: {} }], savedAt: Date.parse('2026-01-01T00:00:00Z'),
+      }))
+      const { result } = renderHook(() => useNoteEditor())
+      act(() => { result.current.loadFromExisting(note('2026-06-01T00:00:00Z'), block('Newer saved text.')) })
+      expect(result.current.state.blocks[0].content).toBe('Newer saved text.')
+      expect(localStorage.getItem('confluence-draft-n1')).toBeNull()
     })
   })
 
