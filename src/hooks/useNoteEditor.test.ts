@@ -241,6 +241,58 @@ describe('useNoteEditor', () => {
     });
   });
 
+  describe('mergeRemoteBlocks() — a collaborator saves while you type', () => {
+    const note = { id: 'n1', title: 'T', description: '', slug: 't', folder_id: 'f1', visibility: 'private', updated_at: '2020-01-01T00:00:00Z' }
+    const loaded = [{ id: 'b1', type: 'text', content: 'The quick brown fox jumps over the lazy dog.', metadata: {} }]
+    const remote = (content: string) => ({
+      title: 'T', description: '',
+      blocks: [{ id: 'other-browser-id', type: 'text' as const, content, metadata: {}, order_index: 0 }],
+    })
+
+    function loadedEditor() {
+      vi.mocked(requireSupabase).mockReturnValue(createSupabaseMock() as unknown as ReturnType<typeof requireSupabase>)
+      const hook = renderHook(() => useNoteEditor())
+      act(() => { hook.result.current.loadFromExisting(note, loaded) })
+      return hook
+    }
+
+    it('keeps unsaved local typing and adds their change (it used to be overwritten)', () => {
+      const { result } = loadedEditor()
+      const id = result.current.state.blocks[0].id
+      act(() => { result.current.updateBlock(id, 'The quick brown fox jumps over the sleepy dog.') })
+
+      act(() => { result.current.mergeRemoteBlocks(remote('The very quick brown fox jumps over the lazy dog.')) })
+
+      expect(result.current.state.blocks[0].content).toBe('The very quick brown fox jumps over the sleepy dog.')
+      expect(result.current.saveError).toBeNull()
+    })
+
+    it('takes their version when nothing was typed here', () => {
+      const { result } = loadedEditor()
+      act(() => { result.current.mergeRemoteBlocks(remote('The very quick brown fox jumps over the lazy dog.')) })
+      expect(result.current.state.blocks[0].content).toBe('The very quick brown fox jumps over the lazy dog.')
+    })
+
+    it('keeps local text and warns when both changed the same words', () => {
+      const { result } = loadedEditor()
+      const id = result.current.state.blocks[0].id
+      act(() => { result.current.updateBlock(id, 'The quick red fox jumps over the lazy dog.') })
+      act(() => { result.current.mergeRemoteBlocks(remote('The quick grey fox jumps over the lazy dog.')) })
+      expect(result.current.state.blocks[0].content).toBe('The quick red fox jumps over the lazy dog.')
+      expect(result.current.saveError).toMatch(/same part of this note/i)
+    })
+
+    it('does not apply a change twice once it has arrived (no "very very")', () => {
+      const { result } = loadedEditor()
+      const id = result.current.state.blocks[0].id
+      act(() => { result.current.mergeRemoteBlocks(remote('The very quick brown fox jumps over the lazy dog.')) })
+      act(() => { result.current.updateBlock(id, 'The very quick brown fox jumps over the sleepy dog.') })
+      // The same broadcast arriving again must not insert "very" a second time.
+      act(() => { result.current.mergeRemoteBlocks(remote('The very quick brown fox jumps over the lazy dog.')) })
+      expect(result.current.state.blocks[0].content).toBe('The very quick brown fox jumps over the sleepy dog.')
+    })
+  })
+
   describe('save() — slug suggestion on 23505', () => {
     it('suggests an alternative slug on unique constraint violation', async () => {
       // Mock supabase to throw a 23505 error on INSERT
@@ -583,6 +635,30 @@ describe('useNoteEditor', () => {
         const data = JSON.parse(saved)
         expect(data.title).toBe('Unmount Save')
       }
+    })
+  })
+
+  describe('checkSlugAvailability — editing an existing note', () => {
+    it('excludes the note itself even when the check starts before the note id arrives', async () => {
+      vi.useFakeTimers()
+      const rpc = vi.fn(() => Promise.resolve({ data: true, error: null }))
+      vi.mocked(requireSupabase).mockReturnValue({ from: vi.fn(), rpc } as unknown as ReturnType<typeof requireSupabase>)
+      const { result } = renderHook(() => useNoteEditor())
+
+      // The editor fires the check from a child effect, before the parent hook
+      // has the loaded note (found on the live demo as "Already taken" on the
+      // note's own address).
+      act(() => { result.current.checkSlugAvailability(getUserId(1), 'start-here') })
+      act(() => {
+        result.current.loadFromExisting(
+          { id: 'n1', title: 'Start here', description: '', slug: 'start-here', folder_id: 'f1', visibility: 'private' },
+          [],
+        )
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+
+      expect(rpc).toHaveBeenCalledWith('is_slug_available', expect.objectContaining({ p_exclude_note_id: 'n1' }))
+      vi.useRealTimers()
     })
   })
 

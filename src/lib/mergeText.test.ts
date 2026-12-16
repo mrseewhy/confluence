@@ -125,3 +125,27 @@ describe('mergeText — character level three-way merge', () => {
     expect(r.segments.map((s) => s.text).join('')).toBe(r.text)
   })
 })
+
+describe('mergeText: the same edit made on both sides', () => {
+  // Found on the live demo: a save that both sides already contained was
+  // inserted twice ("The very very quick brown fox").
+  it('applies an identical insertion once', () => {
+    const base = 'The quick brown fox jumps over the lazy dog.'
+    const mine = 'The very quick brown fox jumps over the sleepy dog.'
+    const theirs = 'The very quick brown fox jumps over the lazy dog.'
+    const r = mergeText(base, mine, theirs)
+    expect(r.clean).toBe(true)
+    expect(r.text).toBe('The very quick brown fox jumps over the sleepy dog.')
+  })
+
+  it('applies an identical replacement once', () => {
+    const r = mergeText('Meet at 10 on Monday.', 'Meet at 11 on Friday.', 'Meet at 11 on Monday.')
+    expect(r.clean).toBe(true)
+    expect(r.text).toBe('Meet at 11 on Friday.')
+  })
+
+  it('still reports different insertions at the same point as a conflict', () => {
+    const r = mergeText('The fox.', 'The red fox.', 'The grey fox.')
+    expect(r.clean).toBe(false)
+  })
+})

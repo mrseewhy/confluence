@@ -106,14 +106,16 @@ function toReplacements(base: string[], next: string[]): Repl[] {
 }
 
 /**
- * Do two replacement ranges overlap? Zero-width insertions at the same point
- * with different text also conflict, since their order is ambiguous.
+ * Do two replacement ranges touch? Zero-width insertions at the same point are
+ * paired too: if their text differs that is a conflict (the order is
+ * ambiguous); if it is the same, it is one edit both sides made, applied once.
+ * Leaving identical insertions unpaired applied them twice.
  */
 function overlaps(a: Repl, b: Repl): boolean {
   const aEmpty = a.start === a.end
   const bEmpty = b.start === b.end
   if (aEmpty && bEmpty) {
-    return a.start === b.start && a.text !== b.text
+    return a.start === b.start
   }
   if (aEmpty) return a.start > b.start && a.start < b.end
   if (bEmpty) return b.start > a.start && b.start < a.end

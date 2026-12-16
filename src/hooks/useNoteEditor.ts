@@ -482,6 +482,11 @@ export function useNoteEditor() {
           // Ignore: conflict detection degrades to last-write-wins.
         }
 
+        // What we just saved is now the common ancestor for the next merge.
+        // Leaving the load-time base here made a later merge re-apply our own
+        // earlier edits ("The very very quick brown fox").
+        baseBlocksRef.current = s.blocks.map(b => ({ type: b.type, content: b.content }))
+
         clearDraft(s.noteId)
         dequeueSave(s.noteId, slug)
         setSaveStatus('saved')
@@ -645,6 +650,7 @@ export function useNoteEditor() {
             })
             if (mergedErr) throw mergedErr
 
+            baseBlocksRef.current = mergedForRetry.map(b => ({ type: b.type, content: b.content }))
             clearDraft(s.noteId)
             dequeueSave(s.noteId, slug)
             setSaveStatus('saved')
@@ -732,7 +738,9 @@ export function useNoteEditor() {
         const { data, error } = await supabase.rpc('is_slug_available', {
           p_slug:           effectiveSlug,
           p_owner_id:       userId,
-          p_exclude_note_id: s.noteId,
+          // Read the id now, not when the check was scheduled: the editor
+          // starts this check before the loaded note reaches stateRef.
+          p_exclude_note_id: stateRef.current.noteId,
         })
         if (error) throw error
         setSlugAvailable(data ?? true)
@@ -839,9 +847,15 @@ export function useNoteEditor() {
   }, [])
 
   // ── Merge remote blocks (from Realtime collaboration) ──────
-  // Called when another collaborator's auto-save broadcasts their
-  // blocks. Intentionally does NOT bump contentVersion — remote
-  // updates should not trigger auto-save loops.
+  // Called when another collaborator saves and broadcasts their blocks.
+  // Intentionally does NOT bump contentVersion — remote updates should not
+  // trigger auto-save loops.
+  //
+  // This used to replace the local blocks outright, which silently threw
+  // away anything typed here but not yet saved. It now three-way merges:
+  // base = what this editor last loaded or saved, mine = the editor now,
+  // theirs = the broadcast. Edits to different places are combined; if both
+  // changed the same words, local text is kept and the writer is told.
 
   const mergeRemoteBlocks = useCallback(
     (payload: {
@@ -849,17 +863,42 @@ export function useNoteEditor() {
       title: string
       description: string
     }) => {
+      const current = stateRef.current
+      const theirs = payload.blocks.map((b, i) => ({
+        id:          b.id,
+        type:        b.type,
+        content:     b.content,
+        metadata:    b.metadata,
+        order_index: i,
+      }))
+
+      // Align by position, as the save-time merge does: block ids are
+      // per-browser and never match across collaborators.
+      const indexed = <T extends MergeBlock>(arr: T[]) => arr.map((blk, i) => ({ ...blk, id: `p${i}` }))
+      const result = threeWayMerge(indexed(baseBlocksRef.current), indexed(current.blocks), indexed(theirs))
+
+      const merged = result.clean
+        ? result.merged.map((blk, i) => ({
+            id:          current.blocks[i]?.id ?? theirs[i]?.id ?? nextId(),
+            type:        blk.type as BlockType,
+            content:     blk.content,
+            metadata:    (blk.metadata ?? {}) as BlockMetadata,
+            order_index: i,
+          }))
+        : current.blocks
+
+      // The broadcast is what the server now holds, so it becomes the base.
+      baseBlocksRef.current = theirs.map(b => ({ type: b.type, content: b.content }))
+
+      if (!result.clean) {
+        setSaveError('A collaborator just saved changes to the same part of this note. Your version is kept here; saving will combine what it can and ask about the rest.')
+      }
+
       setState(prev => ({
         ...prev,
-        title:     payload.title,
+        title:       payload.title,
         description: payload.description,
-        blocks:    payload.blocks.map((b, i) => ({
-          id:          b.id,
-          type:        b.type,
-          content:     b.content,
-          metadata:    b.metadata,
-          order_index: i,
-        })),
+        blocks:      merged,
       }))
     },
     [],
