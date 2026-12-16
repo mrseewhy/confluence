@@ -410,6 +410,20 @@ export function useNoteEditor() {
     }
   }, [])
 
+  // Re-read the note's updated_at so the next checked save compares against
+  // what is on the server now. Best effort: if it fails, the next save
+  // conflicts once and goes through the merge path.
+  const refreshStamp = useCallback(async (noteId: string) => {
+    try {
+      const { data } = await requireSupabase()
+        .from('notes')
+        .select('updated_at')
+        .eq('id', noteId)
+        .maybeSingle()
+      if (data?.updated_at) lastUpdatedAtRef.current = data.updated_at
+    } catch { /* ignore */ }
+  }, [])
+
   // ── Save (insert or update note + blocks into Supabase) ─────
   //
   // Reads from the ref instead of the closure—this means the callback
@@ -613,8 +627,11 @@ export function useNoteEditor() {
               metadata:  (blk.metadata ?? {}) as BlockMetadata,
               order_index: i,
             }))
+            // Show the merged text, but don't bump contentVersion: that
+            // schedules an autosave, and the merge is saved right below.
+            // The extra save used to loop through version_conflict.
+            stateRef.current = { ...stateRef.current, blocks: mergedForRetry }
             setState((prev) => ({ ...prev, blocks: mergedForRetry }))
-            setContentVersion((v) => v + 1)
             mergedCleanly = true
           }
         } catch {
@@ -651,6 +668,9 @@ export function useNoteEditor() {
             if (mergedErr) throw mergedErr
 
             baseBlocksRef.current = mergedForRetry.map(b => ({ type: b.type, content: b.content }))
+            // The forced write moved updated_at on; adopt it so the next
+            // save is not rejected as a conflict with this one.
+            if (s.noteId) await refreshStamp(s.noteId)
             clearDraft(s.noteId)
             dequeueSave(s.noteId, slug)
             setSaveStatus('saved')
@@ -700,7 +720,7 @@ export function useNoteEditor() {
 
       throw err
     }
-  }, [saveVersion])  // saveVersion is a stable useCallback
+  }, [saveVersion, refreshStamp])  // both are stable useCallbacks
 
   // Expose the latest save to the offline-flush effect without adding it as a
   // dependency (its identity changes on every state update).
@@ -886,9 +906,12 @@ export function useNoteEditor() {
             order_index: i,
           }))
         : current.blocks
+      stateRef.current = { ...current, title: payload.title, description: payload.description, blocks: merged }
 
-      // The broadcast is what the server now holds, so it becomes the base.
+      // The broadcast is what the server now holds, so it becomes the base,
+      // and its timestamp becomes the one the next save is checked against.
       baseBlocksRef.current = theirs.map(b => ({ type: b.type, content: b.content }))
+      if (current.noteId) void refreshStamp(current.noteId)
 
       if (!result.clean) {
         setSaveError('A collaborator just saved changes to the same part of this note. Your version is kept here; saving will combine what it can and ask about the rest.')
@@ -901,7 +924,7 @@ export function useNoteEditor() {
         blocks:      merged,
       }))
     },
-    [],
+    [refreshStamp],
   )
 
   // ── Flush queued offline saves when the connection returns ────
@@ -936,6 +959,8 @@ export function useNoteEditor() {
 
   return {
     state,
+    /** The newest state, including a merge applied since the last render. */
+    getLatestState: () => stateRef.current,
     saveStatus,
     saveError,
     isValid,

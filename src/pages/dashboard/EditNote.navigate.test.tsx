@@ -40,17 +40,20 @@ vi.mock('@/context/auth', () => ({
   fallbackProfile: (o: Record<string, unknown> = {}) => ({ id: '', is_banned: false, ...o }),
 }))
 
+const mockEditorState = {
+  noteId: 'note-1',
+  slug: 'test-note',
+  title: 'T',
+  description: '',
+  folder_id: 'folder-1',
+  visibility: 'private',
+  blocks: [],
+}
+
 vi.mock('@/hooks/useNoteEditor', () => ({
   useNoteEditor: () => ({
-    state: {
-      noteId: 'note-1',
-      slug: 'test-note',
-      title: 'T',
-      description: '',
-      folder_id: 'folder-1',
-      visibility: 'private',
-      blocks: [],
-    },
+    state: mockEditorState,
+    getLatestState: () => mockEditorState,
     saveStatus: 'idle',
     saveError: null,
     loadFromExisting: vi.fn(() => Promise.resolve()),

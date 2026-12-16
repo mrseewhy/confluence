@@ -125,10 +125,14 @@ export function EditNote() {
   // closures are always fresh. The beforeunload effect is no-deps
   // so it always captures the latest version.
   const broadcastCurrentState = () => {
+    // Read the newest state: a save may have merged in another person's
+    // edit after this render, and broadcasting the pre-merge text would
+    // make their editor drop it.
+    const latest = editor.getLatestState()
     collab.broadcast({
-      blocks: editor.state.blocks,
-      title: editor.state.title,
-      description: editor.state.description,
+      blocks: latest.blocks,
+      title: latest.title,
+      description: latest.description,
       savedBy: user?.username ?? "",
       version: editor.contentVersion,
     })

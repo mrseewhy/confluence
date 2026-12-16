@@ -241,6 +241,63 @@ describe('useNoteEditor', () => {
     });
   });
 
+  describe('save() — after a merge', () => {
+    it('does not conflict again on the next save, or schedule an extra autosave', async () => {
+      // Server stamps move on with every write. The checked save rejects a
+      // stale expected stamp, as replace_note_blocks_checked does.
+      let serverStamp = 1
+      let serverBlocks = [{ type: 'text', content: 'The quick fox.', order_index: 0 }]
+      const rpc = vi.fn((name: string, args: { p_expected_updated_at: string | null; p_blocks: typeof serverBlocks }) => {
+        if (name !== 'replace_note_blocks_checked') return Promise.resolve({ data: null, error: null })
+        if (args.p_expected_updated_at !== null && args.p_expected_updated_at !== String(serverStamp)) {
+          return Promise.resolve({ data: null, error: { message: 'version_conflict', code: 'P0001' } })
+        }
+        serverStamp += 1
+        serverBlocks = args.p_blocks
+        return Promise.resolve({ data: null, error: null })
+      })
+      const from = vi.fn((table: string) => ({
+        update: vi.fn(() => ({ eq: vi.fn(() => Promise.resolve({ error: null })) })),
+        select: vi.fn(() => ({
+          eq: vi.fn(() => (table === 'note_blocks'
+            ? { order: vi.fn(() => Promise.resolve({ data: serverBlocks, error: null })) }
+            : { maybeSingle: vi.fn(() => Promise.resolve({ data: { updated_at: String(serverStamp) }, error: null })) })),
+        })),
+      }))
+      vi.mocked(requireSupabase).mockReturnValue({ from, rpc } as unknown as ReturnType<typeof requireSupabase>)
+
+      const { result } = renderHook(() => useNoteEditor())
+      act(() => {
+        result.current.loadFromExisting(
+          { id: 'n1', title: 'T', description: '', slug: 't', folder_id: 'f1', visibility: 'private', updated_at: '1' },
+          [{ id: 'b1', type: 'text', content: 'The quick fox.', metadata: {} }],
+        )
+      })
+      // Someone else saves first.
+      serverBlocks = [{ type: 'text', content: 'The very quick fox.', order_index: 0 }]
+      serverStamp = 2
+
+      const id = result.current.state.blocks[0].id
+      act(() => { result.current.updateBlock(id, 'The quick red fox.') })
+      const versionBefore = result.current.contentVersion
+      await act(async () => { await result.current.save(getUserId(1)) })
+
+      expect(result.current.state.blocks[0].content).toBe('The very quick red fox.')
+      expect(serverBlocks[0].content).toBe('The very quick red fox.')
+      expect(result.current.contentVersion).toBe(versionBefore)
+      expect(result.current.getLatestState().blocks[0].content).toBe('The very quick red fox.')
+
+      // The next ordinary save must pass the check first time.
+      const checkedSaves = () => rpc.mock.calls.filter((c) => c[0] === 'replace_note_blocks_checked').length
+      const before = checkedSaves()
+      act(() => { result.current.updateBlock(id, 'The very quick red fox!') })
+      await act(async () => { await result.current.save(getUserId(1)) })
+      expect(checkedSaves()).toBe(before + 1)
+      expect(serverBlocks[0].content).toBe('The very quick red fox!')
+      expect(result.current.saveStatus).toBe('saved')
+    })
+  })
+
   describe('mergeRemoteBlocks() — a collaborator saves while you type', () => {
     const note = { id: 'n1', title: 'T', description: '', slug: 't', folder_id: 'f1', visibility: 'private', updated_at: '2020-01-01T00:00:00Z' }
     const loaded = [{ id: 'b1', type: 'text', content: 'The quick brown fox jumps over the lazy dog.', metadata: {} }]

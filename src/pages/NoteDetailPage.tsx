@@ -16,6 +16,7 @@ import { useToast } from "@/components/Toast";
 import { Badge, Button } from "@/components/ui";
 import type { Note, NoteBlock } from "@/types";
 import { SeoHead } from "@/components/SeoHead";
+import { MarkdownPreview } from "@/components/MarkdownPreview";
 
 export function NoteDetailPage() {
   const { username, slug } = useParams<{ username: string; slug: string }>();
@@ -537,16 +538,10 @@ export function NoteDetailPage() {
                       );
                     })()
                   ) : (
-                    <div
-                      style={{
-                        fontSize: "var(--font-size-base)",
-                        lineHeight: "var(--line-height-loose)",
-                        color: "var(--color-text-primary)",
-                        whiteSpace: "pre-wrap",
-                      }}
-                    >
-                      {block.content}
-                    </div>
+                    // Text blocks are written in markdown (the editor says so
+                    // and previews it); render it, sanitised, rather than
+                    // showing raw "##" and "**" to readers.
+                    <MarkdownPreview content={block.content} />
                   )}
                 </div>
               </div>
