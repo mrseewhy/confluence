@@ -253,6 +253,18 @@ Playwright automatically starts the Vite dev server. Tests cover:
 - **Auth flows** — sign up, sign in, password reset, redirects
 - **Notes flows** — create, edit, delete notes; collaboration sharing
 
+### Database Access Tests (SQL)
+
+Self-checking scripts that act as different users against a local database and roll everything back:
+
+```bash
+docker exec -i supabase_db_confluence_2 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/test-private-access.sql
+docker exec -i supabase_db_confluence_2 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/test-guest-demo.sql
+```
+
+- **Private access** — a private note or subfolder stays private inside a public folder (row, text, comments); folder invitations still cover everything inside; signed-out visitors see only public notes.
+- **Guest demo** — guest workspaces stay private, can't share or upload, and are cleaned up.
+
 ### Health Check Script
 
 ```bash
